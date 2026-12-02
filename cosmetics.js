@@ -98,7 +98,7 @@ function cleanFp(x) {
         frames: fr, fps: num(l.fps, 1, 30, 8), loop: l.loop !== false, mode: pick(l.mode, MODES, 'flat'), h0: num(l.h0, -0.5, 3, 0), h1: num(l.h1, -0.5, 3, 0), type, keys: cleanKeys(l.keys), seq: cleanSeq(l.seq, fr),
         mirror: l.mirror !== false, pulse: num(l.pulse, 0, 0.5, 0), flick: num(l.flick, 0, 1, 0), delay: num(l.delay, 0, 3, 0),
         bx: num(l.bx, -3, 3, 0), by: num(l.by, -1, 4, 0), bz: num(l.bz, -3, 3, 0), rotY: num(l.rotY, -180, 180, 0), bsc: num(l.bsc, 0.2, 3, 1),
-        gl: num(l.gl, 0, 1, l.blend === 'add' ? 0.7 : 0), gs: num(l.gs, 1, 4, 2.5), gn: Math.round(num(l.gn, 1, 8, 4)) };
+        px: l.px === true, cm: pick(l.cm, ['up', 'spin', 'rand'], 'rand'), cube: type === 'emit' ? pick(l.cube, ['solid', 'glow', 'slime'], '') : '', gl: num(l.gl, 0, 1, l.blend === 'add' ? 0.55 : 0), gs: num(l.gs, 1, 4, 1.7), gn: Math.round(num(l.gn, 1, 8, 4)) };
       if (type === 'emit') {
         ly.em = l.em && l.em.v === 2 ? cleanEm2(l.em) : cleanEm(l.em, hex);
         if (ly.em.v === 2 && (emTotal += ly.em.max) > EM_TOTAL_MAX) return { error: 'cm_fp_many' };
