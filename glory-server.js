@@ -637,12 +637,14 @@ function route(req, body, ip) {
   if (p === '/api/shop/equip' && m === 'POST') { const r = Coins.equip(me, String(body.slot || ''), String(body.item || '')); if (!r.ok) return [400, { error: r.error }]; touch(); return [200, { ok: true, coin: Coins.view(me, Date.now()) }]; }
   if (p.startsWith('/api/cosm')) {                          // chợ cosmetic 3D
     const now = Date.now(), sp = url.searchParams, fail = (r) => [r.error === 'forbidden' ? 403 : r.error === 'cm_gone' ? 404 : r.error === 'cm_poor' || r.error === 'cm_nofee' || r.error === 'cm_owned' || r.error === 'cm_limit' || r.error === 'cm_pending' || r.error === 'cm_fast' || r.error === 'cm_dupname' ? 409 : 400, { error: r.error }];
-    if (p === '/api/cosm' && m === 'GET') return [200, { ...Cosm.list(db, me, { slot: sp.get('slot'), q: sp.get('q'), sort: sp.get('sort'), kind: sp.get('kind'), offset: sp.get('offset') }), min: Cosm.MIN_PRICE, max: Cosm.MAX_PRICE, cut: Cosm.CUT, fee: Cosm.FEE }];
+    if (p === '/api/cosm' && m === 'GET') return [200, { ...Cosm.list(db, me, { slot: sp.get('slot'), q: sp.get('q'), sort: sp.get('sort'), kind: sp.get('kind'), offset: sp.get('offset'), saved: sp.get('saved'), by: sp.get('by') }), min: Cosm.MIN_PRICE, max: Cosm.MAX_PRICE, cut: Cosm.CUT, fee: Cosm.FEE }];
     if (p === '/api/cosm/mine' && m === 'GET') return [200, Cosm.mine(db, me)];
     if (p === '/api/cosm/item' && m === 'GET') { const it = Cosm.item(db, me, String(sp.get('id') || ''), lvlOf(me) >= 1); return it ? [200, it] : [404, { error: 'cm_gone' }]; }
+    if (p === '/api/cosm/pv' && m === 'GET') { const r = Cosm.preview(db, me, String(sp.get('id') || ''), lvlOf(me) >= 1); return r ? [200, r] : [404, { error: 'cm_gone' }]; }
     if (m !== 'POST') return [404, { error: 'not_found' }];
     const recent = (actTimes.get(me.id) || []).filter((x) => now - x < 10_000); if (recent.length >= 20) return [429, { error: 'slow_down' }]; recent.push(now); actTimes.set(me.id, recent);
     if (p === '/api/cosm/upload') { const r = Cosm.upload(db, me, body, now); if (r.error) return fail(r); touch(); return [201, { ...r, shard: Shards.view(me) }]; }
+    if (p === '/api/cosm/react') { const r = Cosm.react(db, me, String(body.id || ''), String(body.kind || ''), body.on !== false); if (r.error) return fail(r); touch(); return [200, r]; }
     if (p === '/api/cosm/buy') { const r = Cosm.buy(db, me, String(body.id || ''), now); if (r.error) return fail(r); touch(); return [200, { ok: true, shard: Shards.view(me), mine: Cosm.mine(db, me) }]; }
     if (p === '/api/cosm/equip') { const r = Cosm.equip(db, me, String(body.slot || ''), String(body.id || '')); if (r.error) return fail(r); touch(); return [200, { ok: true, equip: Cosm.mine(db, me).equip }]; }
     if (p === '/api/cosm/delete') { const r = Cosm.remove(db, me, String(body.id || ''), false, now); if (r.error) return fail(r); touch(); return [200, { ...r, shard: Shards.view(me) }]; }
@@ -947,7 +949,8 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && req.url.startsWith('/api/file/up')) return void ready.then(() => fileUpload(req, res, send));
   if (req.method === 'GET' && req.url.startsWith('/api/file/get')) return void ready.then(() => fileDownload(req, res, send));
   let size = 0; const chunks = [];
-  req.on('data', (c) => { size += c.length; if (size > 400_000) { send(413, { error: 'too_large' }); req.destroy(); } else chunks.push(c); });
+  const bodyMax = req.method === 'POST' && req.url.startsWith('/api/cosm/upload') ? 1_200_000 : 400_000;   // đăng footprint có ảnh mẫu 1080p
+  req.on('data', (c) => { size += c.length; if (size > bodyMax) { send(413, { error: 'too_large' }); req.destroy(); } else chunks.push(c); });
   req.on('end', () => {
     if (res.writableEnded) return;
     let body = {};

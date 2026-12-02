@@ -12,7 +12,7 @@ const NAME_RE = /^[\p{L}\p{N} _'’\-.!]{2,30}$/u;
 // Hiệu ứng dấu chân (slot 'foot'): không có mô hình 3D, chỉ có ảnh dấu (PNG ≤ 32x32) + thông số `fp`. Dùng chung chợ / mua / duyệt / đeo với cosmetic 3D.
 const FOOT = 'foot', ALL = [...CM.SLOTS, FOOT];
 const BURSTS = ['none', 'spark', 'smoke', 'flame', 'heart', 'snow', 'bubble', 'note'], FADES = ['none', 'out', 'shrink'], WHENS = ['walk', 'sprint', 'all'], STAMP_MAX = 32;
-const LAYER_MAX = 5, LAYER_IMG_MAX = 40000, FRAME_MAX = 16, KEY_MAX = 8, SEQ_MAX = 48, EASES = ['lin', 'in', 'out', 'io'], BLENDS = ['normal', 'add'], MODES = ['flat', 'billboard', 'spin', 'cross'];
+const LAYER_MAX = 12, LAYER_IMG_MAX = 40000, MODEL_IMG_MAX = 137000, TOTAL_IMG_MAX = 260000, EM_TOTAL_MAX = 240, FACE_TOTAL_MAX = 800, MODEL_ELS = 100, MODEL_FACES = 600, PV_W = 1920, PV_H = 1080, PV_MAX = 280000, TH_W = 480, TH_H = 270, TH_MAX = 40000, FRAME_MAX = 16, KEY_MAX = 8, SEQ_MAX = 48, EASES = ['lin', 'in', 'out', 'io'], BLENDS = ['normal', 'add'], MODES = ['flat', 'billboard', 'spin', 'cross'];
 // Khung khóa (keyframe) của một lớp: tối đa 8 khóa, thời gian 0..1 (tỉ lệ đời sống của dấu chân), mọi số bị kẹp trong giới hạn.
 function cleanKeys(ks) {
   if (!Array.isArray(ks) || ks.length < 2) return undefined;
@@ -36,6 +36,44 @@ function cleanEm(e, hex) {
   return { rate: num(e.rate, 1, 40, 10), life: num(e.life, 0.2, 3, 1), speed: num(e.speed, 0, 4, 0.6), spread: num(e.spread, 0, 360, 360), dir: num(e.dir, -180, 180, 0), up: num(e.up, -2, 4, 0.8), grav: num(e.grav, -4, 4, 1.5),
     rad: num(e.rad, 0, 1, 0.2), s0: num(e.s0, 0.02, 1.5, 0.3), s1: num(e.s1, 0.02, 1.5, 0.05), o0: num(e.o0, 0, 1, 1), o1: num(e.o1, 0, 1, 0), c0: hex(e.c0), c1: hex(e.c1), spin: num(e.spin, -720, 720, 0), max: Math.round(num(e.max, 1, 24, 16)) };
 }
+
+// Hộp hạt kiểu Geometry Dash (em.v === 2). Mọi giới hạn khớp FpMath.Em2.fromJson trong mod.
+function cleanEm2(e) {
+  e = e && typeof e === 'object' ? e : {};
+  const num = (k, d, lo, hi) => { const v = Number(e[k]); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v * 1000) / 1000)) : d; };
+  const bool = (k, d) => (typeof e[k] === 'boolean' ? e[k] : e[k] === 1 || e[k] === 0 ? !!e[k] : d);
+  const arr = (k, d) => { const a = Array.isArray(e[k]) ? e[k] : []; return [0, 1, 2, 3].map((i) => { const v = Number(a[i]); return Number.isFinite(v) ? Math.max(0, Math.min(1, Math.round(v * 1000) / 1000)) : d[i]; }); };
+  return { v: 2, max: Math.round(num('max', 30, 1, 80)), dur: num('dur', -1, -1, 30), life: num('life', 1, 0.1, 4), lifev: num('lifev', 0.3, 0, 2), rate: num('rate', 30, 1, 120),
+    dir: num('dir', 0, -180, 180), dirv: num('dirv', 180, 0, 180), pitch: num('pitch', 45, -90, 90), pitchv: num('pitchv', 0, 0, 90), speed: num('speed', 0.6, 0, 6), speedv: num('speedv', 0, 0, 4),
+    pvx: num('pvx', 0.2, 0, 2), pvy: num('pvy', 0, 0, 2), pvz: num('pvz', 0.2, 0, 2), shape: ['box', 'sphere', 'ring'].includes(e.shape) ? e.shape : 'box',
+    gx: num('gx', 0, -8, 8), gy: num('gy', 1.5, -8, 8), gz: num('gz', 0, -8, 8), ar: num('ar', 0, -8, 8), arv: num('arv', 0, 0, 8), at: num('at', 0, -8, 8), atv: num('atv', 0, 0, 8),
+    fpos: num('fpos', 0, 0, 5), fsiz: num('fsiz', 0, 0, 4), frot: num('frot', 0, 0, 4), rm: bool('rm', false), r0: num('r0', 0.3, 0, 3), r0v: num('r0v', 0, 0, 3), r1: num('r1', 0.3, 0, 3), r1v: num('r1v', 0, 0, 3), r1eq: bool('r1eq', false),
+    rps: num('rps', 0.5, -4, 4), rpsv: num('rpsv', 0, 0, 4), s0: num('s0', 0.3, 0.02, 2), s0v: num('s0v', 0.05, 0, 2), s1: num('s1', 0.05, 0.02, 2), s1v: num('s1v', 0, 0, 2), s1eq: bool('s1eq', false),
+    sp0: num('sp0', 0, -720, 720), sp0v: num('sp0v', 0, 0, 720), sp1: num('sp1', 0, -720, 720), sp1v: num('sp1v', 0, 0, 720), sp1eq: bool('sp1eq', false), rdir: bool('rdir', false),
+    s: arr('s', [1, 1, 1, 1]), sv: arr('sv', [0, 0, 0, 0]), e: arr('e', [1, 1, 1, 0]), ev: arr('ev', [0, 0, 0, 0]), fi: num('fi', 0, 0, 4), fiv: num('fiv', 0, 0, 2), fo: num('fo', 0, 0, 4), fov: num('fov', 0, 0, 2), floor: bool('floor', true) };
+}
+// Ảnh xem trước: JPEG thật, đúng kích thước (đọc từ khung SOF), kích thước chuỗi base64 bị chặn.
+function jpegDims(buf) {
+  if (!buf || buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < buf.length) {
+    if (buf[i] !== 0xff) { i++; continue; }
+    const m = buf[i + 1];
+    if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7) || m === 0xff) { i += m === 0xff ? 1 : 2; continue; }
+    const len = buf.readUInt16BE(i + 2);
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+    i += 2 + len;
+  }
+  return null;
+}
+function cleanShot(s, W, H, maxChars) {
+  if (typeof s !== 'string') return { error: 'cm_pv' };
+  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(s); if (!m) return { error: 'cm_pv' };
+  if (s.length > maxChars) return { error: 'cm_pv_big' };
+  const d = jpegDims(Buffer.from(m[1], 'base64')); if (!d) return { error: 'cm_pv' };
+  if (d.w !== W || d.h !== H) return { error: 'cm_pv_dim' };
+  return { img: s };
+}
 function cleanFp(x) {
   x = x && typeof x === 'object' ? x : {};
   const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v * 100) / 100)) : d; };
@@ -46,16 +84,31 @@ function cleanFp(x) {
   // Lớp VFX xếp chồng (tối đa 5): mỗi lớp là một ảnh PNG nhỏ + thông số chuyển động; server chỉ nhận số trong giới hạn và PNG hợp lệ ≤ 32x32.
   if (Array.isArray(x.layers) && x.layers.length) {
     if (x.layers.length > LAYER_MAX) return { error: 'cm_fp_layers' };
-    out.layers = [];
+    out.layers = []; let imgTotal = 0, emTotal = 0, faceTotal = 0;
     for (const l of x.layers) {
       if (!l || typeof l !== 'object') return { error: 'cm_fp_layers' };
+      const type = l.type === 'emit' ? 'emit' : l.type === 'model' ? 'model' : 'sprite';
       const t = CM.cleanTex(l.img); if (t.error) return t;
-      const fr = Math.round(num(l.frames, 1, FRAME_MAX, 1));   // ảnh dạng dải ngang: fr khung, mỗi khung <= 32x32
-      if (t.h > STAMP_MAX || t.w > STAMP_MAX * fr || t.w % fr) return { error: 'cm_fp_dim' };
-      if (t.tex.length > LAYER_IMG_MAX) return { error: 'cm_tex_big' };
-      out.layers.push({ img: t.tex, tint: hex(l.tint), tint2: hex(l.tint2), size0: num(l.size0, 0.1, 3, 1), size1: num(l.size1, 0.1, 3, 1), ox: num(l.ox, -1, 1, 0), oy: num(l.oy, -1, 1, 0),
+      const fr = type === 'model' ? 1 : Math.round(num(l.frames, 1, FRAME_MAX, 1));   // ảnh dạng dải ngang: fr khung, mỗi khung <= 32x32
+      if (type !== 'model' && (t.h > STAMP_MAX || t.w > STAMP_MAX * fr || t.w % fr)) return { error: 'cm_fp_dim' };
+      if (t.tex.length > (type === 'model' ? MODEL_IMG_MAX : LAYER_IMG_MAX)) return { error: 'cm_tex_big' };
+      if ((imgTotal += t.tex.length) > TOTAL_IMG_MAX) return { error: 'cm_tex_big' };
+      const ly = { img: t.tex, name: typeof l.name === 'string' ? l.name.replace(/[^\p{L}\p{N} _'’\-.!]/gu, '').slice(0, 20) : '', tint: hex(l.tint), tint2: hex(l.tint2), size0: num(l.size0, 0.1, 3, 1), size1: num(l.size1, 0.1, 3, 1), ox: num(l.ox, -1, 1, 0), oy: num(l.oy, -1, 1, 0),
         rot: num(l.rot, -180, 180, 0), spin: num(l.spin, -720, 720, 0), op0: num(l.op0, 0, 1, 1), op1: num(l.op1, 0, 1, 0), blend: pick(l.blend, BLENDS, 'normal'),
-        frames: fr, fps: num(l.fps, 1, 30, 8), loop: l.loop !== false, mode: pick(l.mode, MODES, 'flat'), h0: num(l.h0, -0.5, 3, 0), h1: num(l.h1, -0.5, 3, 0), type: l.type === 'emit' ? 'emit' : 'sprite', keys: cleanKeys(l.keys), seq: cleanSeq(l.seq, fr), em: l.type === 'emit' ? cleanEm(l.em, hex) : undefined, pulse: num(l.pulse, 0, 0.5, 0), flick: num(l.flick, 0, 1, 0), delay: num(l.delay, 0, 3, 0), mirror: l.mirror !== false, name: String(l.name || '').slice(0, 20).replace(/[^\p{L}\p{N} ._'\-]/gu, '') });
+        frames: fr, fps: num(l.fps, 1, 30, 8), loop: l.loop !== false, mode: pick(l.mode, MODES, 'flat'), h0: num(l.h0, -0.5, 3, 0), h1: num(l.h1, -0.5, 3, 0), type, keys: cleanKeys(l.keys), seq: cleanSeq(l.seq, fr),
+        mirror: l.mirror !== false, pulse: num(l.pulse, 0, 0.5, 0), flick: num(l.flick, 0, 1, 0), delay: num(l.delay, 0, 3, 0),
+        bx: num(l.bx, -3, 3, 0), by: num(l.by, -1, 4, 0), bz: num(l.bz, -3, 3, 0), rotY: num(l.rotY, -180, 180, 0), bsc: num(l.bsc, 0.2, 3, 1) };
+      if (type === 'emit') {
+        ly.em = l.em && l.em.v === 2 ? cleanEm2(l.em) : cleanEm(l.em, hex);
+        if (ly.em.v === 2 && (emTotal += ly.em.max) > EM_TOTAL_MAX) return { error: 'cm_fp_many' };
+      } else if (type === 'model') {
+        const mm = CM.clean(l.model); if (mm.error) return mm;
+        if (mm.model.els.length > MODEL_ELS) return { error: 'cm_many' };
+        let fc = 0; for (const e of mm.model.els) fc += Object.keys(e.fc).length;
+        if (fc > MODEL_FACES || (faceTotal += fc) > FACE_TOTAL_MAX) return { error: 'cm_many' };
+        ly.model = mm.model;
+      }
+      out.layers.push(ly);
     }
   }
   return out;
@@ -63,9 +116,37 @@ function cleanFp(x) {
 // Danh sách / thẻ chợ chỉ cần thông số nhẹ: bỏ ảnh của từng lớp (ảnh chỉ trả về khi xem chi tiết một món).
 const fpLite = (f) => (f && f.layers ? { ...f, layers: f.layers.map(({ img, ...r }) => r) } : f || null);
 const live = (c) => c && c.status === 'live';
+// ---- Thích / Lưu / Chia sẻ: lưu theo từng người dùng (u.klike, u.ksave, u.kshare = danh sách id) nên bản ghi của món không đổi mỗi lần bấm.
+// Bộ đếm nằm trong bộ nhớ, dựng lại từ danh sách của người dùng khi máy chủ khởi động.
+const CNT = new WeakMap(), KEY = { like: 'klike', save: 'ksave', share: 'kshare' }, CAP = { like: 1000, save: 200, share: 400 }, SHORT = { like: 'l', save: 's', share: 'h' };
+function counts(db) {
+  let c = CNT.get(db.users);
+  if (!c) { c = {}; for (const u of Object.values(db.users || {})) for (const k of ['like', 'save', 'share']) for (const id of Array.isArray(u[KEY[k]]) ? u[KEY[k]] : []) { (c[id] ||= { l: 0, s: 0, h: 0 })[SHORT[k]]++; } CNT.set(db.users, c); }
+  return c;
+}
+function social(db, c, me) {
+  const n = db ? (counts(db)[c.id] || { l: 0, s: 0, h: 0 }) : { l: 0, s: 0, h: 0 }, has = (k) => !!me && Array.isArray(me[KEY[k]]) && me[KEY[k]].includes(c.id);
+  return { likes: n.l, saves: n.s, shares: n.h, liked: has('like'), saved: has('save'), shared: has('share') };
+}
+// kind: like | save (bật / tắt theo `on`), share (mỗi người chỉ tính một lần)
+function react(db, me, id, kind, on) {
+  const c = db.cosm[id]; if (!live(c)) return { error: 'cm_gone' };
+  if (!KEY[kind]) return { error: 'cm_kind' };
+  const arr = (me[KEY[kind]] ||= []), has = arr.includes(id), n = (counts(db)[id] ||= { l: 0, s: 0, h: 0 }), sh = SHORT[kind];
+  if (kind === 'share') { if (!has) { arr.push(id); n[sh]++; } }
+  else if (on && !has) { if (arr.length >= CAP[kind]) { const old = arr.shift(), o = counts(db)[old]; if (o && o[sh] > 0) o[sh]--; } arr.push(id); n[sh]++; }
+  else if (!on && has) { arr.splice(arr.indexOf(id), 1); if (n[sh] > 0) n[sh]--; }
+  return { ok: true, id, ...social(db, c, me) };
+}
+function preview(db, me, id, staff) {
+  const c = db.cosm[id]; if (!c || !c.pv) return null;
+  if (!live(c) && !(me && (c.by === me.id || staff))) return null;
+  return { id, pv: c.pv, th: c.th || null };
+}
+
 const owns = (u, id) => Array.isArray(u.kown) && u.kown.includes(id);
 const priceOf = (c) => (c.cur === 'shard' ? Math.max(0, c.price | 0) : 0);
-const meta = (c, me) => ({ id: c.id, name: c.name, desc: c.desc || '', slot: c.slot, price: priceOf(c), free: priceOf(c) === 0, by: c.byName, byId: c.by, at: c.at, sales: c.sales || 0, status: c.status, why: c.why || '',
+const meta = (c, me, th, db) => ({ ...social(db, c, me), ...(th && c.th ? { th: c.th } : {}), hasPv: !!c.pv, id: c.id, name: c.name, desc: c.desc || '', slot: c.slot, price: priceOf(c), free: priceOf(c) === 0, by: c.byName, byId: c.by, at: c.at, sales: c.sales || 0, status: c.status, why: c.why || '',
   owned: !!me && (owns(me, c.id) || c.by === me.id), mine: !!me && c.by === me.id, els: c.model.els.length, fp: fpLite(c.fp) });
 
 function upload(db, me, body, now) {
@@ -82,11 +163,15 @@ function upload(db, me, body, now) {
   let m, t, fp = null;
   if (slot === FOOT) { t = CM.cleanTex(body.tex); if (t.error) return t; if (t.w > STAMP_MAX || t.h > STAMP_MAX) return { error: 'cm_fp_dim' }; fp = cleanFp(body.fp); if (fp.error) return fp; m = { model: { els: [] } }; }
   else { m = CM.clean(body.model); if (m.error) return m; t = CM.cleanTex(body.tex); if (t.error) return t; }
+  let pv = null, th = null;
+  if (slot === FOOT && (body.hd === true || body.pv)) {
+    const a = cleanShot(body.pv, PV_W, PV_H, PV_MAX); if (a.error) return a; const b = cleanShot(body.th, TH_W, TH_H, TH_MAX); if (b.error) return b; pv = a.img; th = b.img;
+  }
   const dup = Object.values(db.cosm).find((c) => c.by === me.id && c.status !== 'removed' && c.name.toLowerCase() === name.toLowerCase()); if (dup) return { error: 'cm_dupname' };
   if (paid && Shards.ledger(me).bal < FEE) return { error: 'cm_nofee' };
-  const c = { id: crypto.randomBytes(5).toString('hex'), name, desc, slot, price, cur: 'shard', fee: paid ? FEE : 0, by: me.id, byName: me.name, at: now, status: 'pending', sales: 0, model: { ...m.model, w: t.w, h: t.h }, tex: t.tex, ...(fp ? { fp } : {}) };
+  const c = { id: crypto.randomBytes(5).toString('hex'), name, desc, slot, price, cur: 'shard', fee: paid ? FEE : 0, by: me.id, byName: me.name, at: now, status: 'pending', sales: 0, model: { ...m.model, w: t.w, h: t.h }, tex: t.tex, ...(fp ? { fp } : {}), ...(pv ? { pv, th } : {}) };
   if (paid) { Shards.add(me, -FEE, 'cfee', name, now); eco(db).fees += FEE; }
-  db.cosm[c.id] = c; me.kLast = now; return { ok: true, item: meta(c, me), fee: c.fee };
+  db.cosm[c.id] = c; me.kLast = now; return { ok: true, item: meta(c, me, true, db), fee: c.fee };
 }
 // Hoàn phí đăng nếu món chưa từng được duyệt (bị từ chối, hoặc bị xóa khi còn chờ duyệt)
 const eco = (db) => (db.econ ||= { fees: 0, cut: 0, sales: 0, n: 0 });
@@ -99,23 +184,27 @@ function list(db, me, q) {
   let all = Object.values(db.cosm).filter(live);
   if (q.slot && ALL.includes(q.slot)) all = all.filter((c) => c.slot === q.slot); else all = all.filter((c) => c.slot !== FOOT);
   if (q.kind === 'free') all = all.filter((c) => priceOf(c) === 0); else if (q.kind === 'paid') all = all.filter((c) => priceOf(c) > 0);
+  if (q.saved === '1' || q.saved === 1) { const sv = new Set(Array.isArray(me && me.ksave) ? me.ksave : []); all = all.filter((c) => sv.has(c.id)); }
+  if (q.by) all = all.filter((c) => c.by === String(q.by));
   const s = String(q.q || '').trim().toLowerCase(); if (s) all = all.filter((c) => c.name.toLowerCase().includes(s) || c.byName.toLowerCase().includes(s));
-  const sort = q.sort === 'top' ? (a, b) => b.sales - a.sales || b.at - a.at : q.sort === 'cheap' ? (a, b) => priceOf(a) - priceOf(b) || b.at - a.at : (a, b) => b.at - a.at;
+  const cn = counts(db), lk = (c) => (cn[c.id] ? cn[c.id].l : 0);
+  const sort = q.sort === 'likes' ? (a, b) => lk(b) - lk(a) || b.sales - a.sales || b.at - a.at : q.sort === 'top' ? (a, b) => b.sales - a.sales || b.at - a.at : q.sort === 'cheap' ? (a, b) => priceOf(a) - priceOf(b) || b.at - a.at : (a, b) => b.at - a.at;
   all.sort(sort); const off = Math.max(0, q.offset | 0);
-  return { items: all.slice(off, off + PAGE).map((c) => meta(c, me)), more: all.length > off + PAGE, total: all.length };
+  return { items: all.slice(off, off + PAGE).map((c) => meta(c, me, true, db)), more: all.length > off + PAGE, total: all.length };
 }
 function mine(db, me) {
   const all = Object.values(db.cosm), eq = me.kequip || {};
   const own = (c) => (owns(me, c.id) || c.by === me.id) && c.status !== 'removed' || owns(me, c.id), up = (c) => c.by === me.id && c.status !== 'removed';
   const d3 = all.filter((c) => c.slot !== FOOT), ft = all.filter((c) => c.slot === FOOT);
-  return { owned: d3.filter(own).map((c) => meta(c, me)), uploads: d3.filter(up).map((c) => meta(c, me)), equip: Object.fromEntries(CM.SLOTS.map((k) => [k, eq[k] || null])),
-    foot: { owned: ft.filter(own).map((c) => meta(c, me)), uploads: ft.filter(up).map((c) => meta(c, me)), equip: eq[FOOT] || null } };
+  return { owned: d3.filter(own).map((c) => meta(c, me, false, db)), uploads: d3.filter(up).map((c) => meta(c, me, false, db)), equip: Object.fromEntries(CM.SLOTS.map((k) => [k, eq[k] || null])),
+    foot: { owned: ft.filter(own).map((c) => meta(c, me, true, db)), uploads: ft.filter(up).map((c) => meta(c, me, true, db)), equip: eq[FOOT] || null,
+      saved: (Array.isArray(me.ksave) ? me.ksave : []).map((id) => db.cosm[id]).filter((c) => live(c) && c.slot === FOOT).map((c) => meta(c, me, true, db)) } };
 }
 // Mô hình đầy đủ (nặng): chỉ người tác giả / chủ sở hữu / nhân viên / bất kỳ ai khi đã lên chợ
 function item(db, me, id, staff) {
   const c = db.cosm[id]; if (!c) return null;
   if (!live(c) && !(me && (c.by === me.id || owns(me, c.id) || staff))) return null;
-  return { ...meta(c, me), model: c.model, tex: c.tex, fp: c.fp || null };
+  return { ...meta(c, me, false, db), model: c.model, tex: c.tex, fp: c.fp || null };
 }
 function buy(db, me, id, now) {
   const c = db.cosm[id]; if (!live(c)) return { error: 'cm_gone' };
@@ -149,11 +238,11 @@ function review(db, id, ok, why, now) {
   const back = ok ? 0 : refund(db, c, now || Date.now());
   return { ok: true, name: c.name, by: c.byName, refund: back };
 }
-const queue = (db) => Object.values(db.cosm).filter((c) => c.status === 'pending').sort((a, b) => a.at - b.at).slice(0, 50).map((c) => ({ ...meta(c, null), model: c.model, tex: c.tex }));
+const queue = (db) => Object.values(db.cosm).filter((c) => c.status === 'pending').sort((a, b) => a.at - b.at).slice(0, 50).map((c) => ({ ...meta(c, null, true, db), model: c.model, tex: c.tex }));
 // Cosmetic người khác thấy (gắn vào thẻ bạn bè): chỉ id của món đang đeo và còn hợp lệ
 function worn(db, u) {
   const eq = u.kequip; if (!eq) return null; const o = {};
   for (const s of ALL) { const c = eq[s] && db.cosm[eq[s]]; if (c && c.slot === s && (c.status === 'live' || owns(u, c.id) || c.by === u.id) && c.status !== 'rejected') o[s] = c.id; }
   return Object.keys(o).length ? o : null;
 }
-module.exports = { cleanFp, MIN_PRICE, MAX_PRICE, CUT, FEE, upload, list, mine, item, buy, equip, remove, review, queue, worn, meta };
+module.exports = { cleanFp, cleanEm2, jpegDims, react, preview, social, counts, MIN_PRICE, MAX_PRICE, CUT, FEE, upload, list, mine, item, buy, equip, remove, review, queue, worn, meta };
