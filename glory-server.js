@@ -15,7 +15,8 @@ const ONLINE_MS = 45_000;
 const PREMIUM_ONLY = /^(1|true|yes)$/i.test(process.env.PREMIUM_ONLY || '');
 const MC_PROFILE = process.env.MC_PROFILE_URL || 'https://api.minecraftservices.com/minecraft/profile';
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';          // đặt biến này để được phép phát hành key Premium
-const KEY_RE = /^GLR_[A-Za-z0-9]{10}@\d{3}$/;
+const Ranks = require('./ranks.js');
+const KEY_RE = /^(GLR_[A-Za-z0-9]{10}@\d{3}|GLR-(COAL|COPPER|IRON|SILVER|GOLD|DIAMOND|NETHERITE)-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$/;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
 let db = { users: {}, rel: {}, keys: {} };
@@ -117,6 +118,8 @@ const vipOn = (u) => !!(u.plan && (!u.plan.until || u.plan.until > Date.now()));
 // BETA: ai cũng dùng được tính năng Premium. Khi ra bản chính thức, vào Render > Environment, thêm biến BETA_ALL_PREMIUM = 0 để khóa lại (không cần sửa code).
 const BETA_ALL_PREMIUM = process.env.BETA_ALL_PREMIUM !== '0';
 const canPremium = (u) => BETA_ALL_PREMIUM || vipOn(u);
+const rankNow = (u) => (lvlOf(u) > 0 ? Ranks.BY.get('netherite') : !u.mcUuid && !BETA_ALL_PREMIUM ? Ranks.FREE : Ranks.rankOf(u, Date.now(), BETA_ALL_PREMIUM));   // rank chỉ có hiệu lực với tài khoản Microsoft (Minecraft bản quyền)   // staff/owner luôn full
+const rankCan = (u, k) => Ranks.can(rankNow(u), k);
 const OWNER_NAME = (process.env.OWNER_NAME || 'Devan_De_Glory').toLowerCase();   // chủ dự án: chỉ tài khoản ĐÃ XÁC MINH mang tên này mới có huy hiệu Owner
 const isOwner = (u) => !!(u && u.gSub && String(u.name || '').toLowerCase() === OWNER_NAME);
 // Title do chủ dự án (Dev Tab) đặt và tặng: db.titles xếp theo quyền lực (đầu mảng = cao nhất); người dùng chỉ hiện title cao nhất đang có
@@ -130,10 +133,11 @@ const onlineIds = () => Object.keys(pres).filter((id) => Date.now() - pres[id].a
 const broadcast = (fromId, kind, data) => { const ids = onlineIds(); for (const id of ids) pushSig(id, fromId, '', 'bcast', { kind, ...(data || {}) }); return ids.length; };   // đẩy tới mọi client đang online ngay lập tức (long-poll đang mở)
 const CAPE_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]{20,250000}$/;
 const TITLE_IMG_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]{20,16000}$/;
-const brief = (u) => ({ id: u.id, name: u.name, owner: isOwner(u), staff: !isOwner(u) && lvlOf(u) ? (lvlOf(u) >= 2 ? 'admin' : 'mod') : null, title: topTitle(u), profile: u.profile || {}, premium: !!u.mcUuid, vip: vipOn(u), since: u.created || 0, stats: u.stats || null, cos: Coins.look(u), kc: Cosm.worn(db, u), sk: u.skin ? u.skin.h : 0 });
+const brief = (u) => ({ id: u.id, name: u.name, owner: isOwner(u), staff: !isOwner(u) && lvlOf(u) ? (lvlOf(u) >= 2 ? 'admin' : 'mod') : null, title: topTitle(u), profile: u.profile || {}, premium: !!u.mcUuid, vip: vipOn(u), rk: (() => { const r = u.mcUuid ? Ranks.rankOf(u, Date.now(), false) : Ranks.FREE; return r.lv ? r.id : ''; })(), since: u.created || 0, stats: u.stats || null, cos: Coins.look(u), kc: Cosm.worn(db, u), sk: u.skin ? u.skin.h : 0 });
 const SHARD_RE = /^GSH-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const newShardCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', g = () => Array.from({ length: 4 }, () => A[crypto.randomInt(A.length)]).join(''); return `GSH-${g()}-${g()}-${g()}`; };
 const newKey = () => { const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; let b = ''; for (let i = 0; i < 10; i++) b += A[crypto.randomInt(A.length)]; return `GLR_${b}@${String(crypto.randomInt(1000)).padStart(3, '0')}`; };
+const newRankKey = (rank) => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', g = () => Array.from({ length: 4 }, () => A[crypto.randomInt(A.length)]).join(''); return `GLR-${String(rank).toUpperCase()}-${g()}-${g()}-${g()}`; };
 const tries = new Map();   // userId -> [thời điểm thử sai]
 function presenceFor(viewerId, id) {
   const p = pres[id];
@@ -208,7 +212,7 @@ function snapshot(me) {
   if (!me.fid) { me.fid = newFid(); touch(); }
   const r = rel(me.id), U = (id) => db.users[id];
   return {
-    me: { ...brief(me), dev: lvlOf(me) > 0, lvl: lvlOf(me), capeBan: !!me.capeBan, fid: me.fid, labels: me.labels || [], coin: verified(me) ? Coins.view(me, Date.now()) : null, shard: verified(me) ? Shards.view(me) : null, plan: vipOn(me) ? { until: me.plan.until || null } : null },
+    me: { ...brief(me), dev: lvlOf(me) > 0, lvl: lvlOf(me), capeBan: !!me.capeBan, fid: me.fid, labels: me.labels || [], coin: verified(me) ? Coins.view(me, Date.now()) : null, shard: verified(me) ? Shards.view(me) : null, plan: vipOn(me) ? { until: me.plan.until || null, rank: (me.plan.rank || 'gold') } : null, rank: Ranks.brief(rankNow(me), me, Date.now()), ms: !!me.mcUuid },
     friends: r.friends.map(U).filter(Boolean).map((u) => ({ ...brief(u), presence: presenceFor(me.id, u.id), unread: unreadOf(me, u.id), last: lastOf(me, u.id), cm: (me.cm && me.cm[u.id]) || null })),
     incoming: r.in.map(U).filter(Boolean).map(brief),
     outgoing: r.out.map(U).filter(Boolean).map(brief),
@@ -545,14 +549,14 @@ function route(req, body, ip) {
     }
     if (op === 'announce_clear') { db.news = null; audit(me, 'announce.clear', ''); broadcast(me.id, 'news'); touch(); return [200, { news: null }]; }
     if (op === 'keys') {
-      const count = Math.max(1, Math.min(100, body.count | 0 || 1)), days = Math.max(0, Math.min(3650, body.days | 0)), keys = [], note = String(body.note || '').replace(/\s+/g, ' ').trim().slice(0, 40);
-      while (keys.length < count) { const k = newKey(), h = sha(k); if (db.keys[h]) continue; db.keys[h] = { id: crypto.randomBytes(4).toString('hex'), days, created: Date.now(), used: null, hint: k.slice(0, 8) + '…', note }; keys.push(k); }
-      audit(me, 'keys.create', `${count} × ${days ? days + 'd' : 'forever'}${note ? ' · ' + note : ''}`);
-      touch(); return [200, { keys, days }];
+      const count = Math.max(1, Math.min(100, body.count | 0 || 1)), rank = Ranks.BY.has(body.rank) ? body.rank : '', days = body.days === '' || body.days == null ? (rank ? Ranks.BY.get(rank).days : 0) : Math.max(0, Math.min(3650, body.days | 0)), keys = [], note = String(body.note || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      while (keys.length < count) { const k = rank ? newRankKey(rank) : newKey(), h = sha(k); if (db.keys[h]) continue; db.keys[h] = { id: crypto.randomBytes(4).toString('hex'), days, rank, created: Date.now(), used: null, hint: k.slice(0, 8) + '…', note }; keys.push(k); }
+      audit(me, 'keys.create', `${count} × ${rank || 'legacy'} ${days ? days + 'd' : 'forever'}${note ? ' · ' + note : ''}`);
+      touch(); return [200, { keys, days, rank }];
     }
     if (op === 'keylist') {
       let changed = false; for (const k of Object.values(db.keys)) if (!k.id) { k.id = crypto.randomBytes(4).toString('hex'); changed = true; } if (changed) touch();
-      const all = Object.values(db.keys), list = all.sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 300).map((k) => ({ id: k.id, hint: k.hint || '…', days: k.days, created: k.created, note: k.note || '', used: k.used ? { by: (db.users[k.used.by] || {}).name || '?', at: k.used.at } : null }));
+      const all = Object.values(db.keys), list = all.sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 300).map((k) => ({ id: k.id, hint: k.hint || '…', rank: k.rank || '', days: k.days, created: k.created, note: k.note || '', used: k.used ? { by: (db.users[k.used.by] || {}).name || '?', at: k.used.at } : null }));
       return [200, { keys: list, total: all.length, free: all.filter((k) => !k.used).length }];
     }
     if (op === 'keydel') {
@@ -563,7 +567,7 @@ function route(req, body, ip) {
     if (op === 'premium') {
       const t = byName(body.name); if (!t || !verified(t)) return [404, { error: 'user_not_found' }];
       if (body.on === false) t.plan = null;
-      else { const days = Math.max(0, Math.min(3650, body.days | 0)), now = Date.now(), base = vipOn(t) && t.plan.until ? t.plan.until : now; t.plan = { until: days ? base + days * 86_400_000 : null, since: t.plan ? t.plan.since : now }; }
+      else { const days = Math.max(0, Math.min(3650, body.days | 0)), now = Date.now(), base = vipOn(t) && t.plan.until ? t.plan.until : now; t.plan = { rank: Ranks.BY.has(body.rank) ? body.rank : (t.plan && t.plan.rank) || 'gold', until: days ? base + days * 86_400_000 : null, since: t.plan ? t.plan.since : now }; }
       audit(me, body.on === false ? 'premium.revoke' : 'premium.give', `${t.name}${body.on === false ? '' : ' · ' + (body.days | 0 ? (body.days | 0) + 'd' : 'forever')}`);
       touch(); return [200, { users: usersOf(String(t.name).toLowerCase()) }];
     }
@@ -598,26 +602,27 @@ function route(req, body, ip) {
     return [200, snapshot(me)];
   }
   if (p === '/api/premium/redeem' && m === 'POST') {
-    if (!verified(me)) return [403, { error: 'need_login' }];     // Premium gắn với tài khoản đã xác minh (Microsoft hoặc Google), không gắn với tên offline chưa xác minh
+    if (!me.mcUuid) return [403, { error: 'need_microsoft' }];    // Rank / Premium gắn với tài khoản Microsoft (Minecraft bản quyền), không dùng được với Google hay offline
     const now = Date.now(), recent = (tries.get(me.id) || []).filter((t) => now - t < 600_000);
     if (recent.length >= 5) return [429, { error: 'too_many' }];
     const key = String(body.key || '').trim(), rec = KEY_RE.test(key) ? db.keys[sha(key)] : null;
     if (!rec) { recent.push(now); tries.set(me.id, recent); return [404, { error: 'bad_key' }]; }
     if (rec.used) return [409, { error: 'key_used' }];
-    const base = vipOn(me) && me.plan.until ? me.plan.until : now;          // gia hạn cộng dồn
-    me.plan = { until: rec.days ? base + rec.days * 86_400_000 : null, since: me.plan ? me.plan.since : now };
+    const ap = Ranks.apply(me, rec, now); if (!ap.ok) return [409, { error: ap.error }];   // cùng rank: cộng dồn; cao hơn: đổi rank; thấp hơn: từ chối
     rec.used = { by: me.id, at: now }; touch();
     return [200, { ...snapshot(me), plan: me.plan }];
   }
   if (p === '/api/coin/daily' && m === 'POST') { const r = Coins.claimDaily(me, Date.now()); if (!r.ok) return [409, { error: r.error }]; touch(); return [200, { ...r, coin: Coins.view(me, Date.now()) }]; }
   if (p === '/api/gshop' && m === 'GET') return [200, Shop.view(db, me, Date.now())];
   if (p === '/api/gshop/buy' && m === 'POST') {
-    const now = Date.now(), r = Shop.buy(db, me, String(body.id || ''), now, (days, note) => { let k, h; do { k = newKey(); h = sha(k); } while (db.keys[h]); db.keys[h] = { id: crypto.randomBytes(4).toString('hex'), days, created: now, used: null, hint: k.slice(0, 8) + '…', note }; return k; });
-    if (!r.ok) return [r.error === 'no_item' ? 404 : 409, { error: r.error }]; touch(); return [200, { ...r, shop: Shop.view(db, me, now), shard: Shards.view(me) }];
+    if (/^rank_/.test(String(body.id || '')) && !me.mcUuid) return [403, { error: 'need_microsoft' }];
+    if (!/^rank_/.test(String(body.id || '')) && !rankCan(me, 'shopTrade')) return [403, { error: 'rank_need', need: 'iron' }];   // mua rank luôn được; title/boost cần Iron
+    const now = Date.now(), r = Shop.buy(db, me, String(body.id || ''), now, (days, note, rank, life) => { let k, h; do { k = rank ? newRankKey(rank) : newKey(); h = sha(k); } while (db.keys[h]); db.keys[h] = { id: crypto.randomBytes(4).toString('hex'), days, rank: rank || '', life: !!life, created: now, used: null, hint: k.slice(0, 8) + '…', note }; return k; });
+    if (!r.ok) return [r.error === 'no_item' ? 404 : 409, { error: r.error, need: r.need }]; touch(); return [200, { ...r, shop: Shop.view(db, me, now), shard: Shards.view(me) }];
   }
   if (p === '/api/gshop/title' && m === 'POST') { const now = Date.now(), r = Shop.setTitle(me, body.text, String(body.color || ''), now, body.fx, body.img); if (!r.ok) return [r.error === 'no_rental' ? 409 : 400, { error: r.error }]; touch(); return [200, { ok: true, shop: Shop.view(db, me, now) }]; }
   if (p === '/api/economy' && m === 'GET') { const now = Date.now(), lv = lvlOf(me); return [200, { rules: Eco.RULES, quests: Eco.state(me, db, now), staff: lv > 0 ? Eco.staffView(me, lv, now) : null, coin: Coins.view(me, now), shard: Shards.view(me) }]; }
-  if (p === '/api/quest/claim' && m === 'POST') { const now = Date.now(), r = Eco.claim(me, db, String(body.id || ''), now); if (!r.ok) return [r.error === 'no_quest' ? 404 : 409, { error: r.error }]; touch(); return [200, { ...r, coin: Coins.view(me, now), quests: Eco.state(me, db, now) }]; }
+  if (p === '/api/quest/claim' && m === 'POST') { if (!rankCan(me, 'quests')) return [403, { error: 'rank_need', need: 'copper' }]; const now = Date.now(), r = Eco.claim(me, db, String(body.id || ''), now); if (!r.ok) return [r.error === 'no_quest' ? 404 : 409, { error: r.error }]; touch(); return [200, { ...r, coin: Coins.view(me, now), quests: Eco.state(me, db, now) }]; }
   if (p === '/api/staff/stipend' && m === 'POST') { const now = Date.now(), lv = lvlOf(me); if (lv < 1) return [403, { error: 'forbidden' }]; const r = Eco.stipend(db, me, lv, now); if (!r.ok) return [409, { error: r.error }]; touch(); return [200, { ...r, shard: Shards.view(me), staff: Eco.staffView(me, lv, now) }]; }
   if (p === '/api/shard' && m === 'GET') return [200, { shard: Shards.view(me) }];
   if (p === '/api/shard/redeem' && m === 'POST') {            // nạp Glory Shard bằng mã
@@ -636,14 +641,14 @@ function route(req, body, ip) {
   }
   if (p === '/api/shop/equip' && m === 'POST') { const r = Coins.equip(me, String(body.slot || ''), String(body.item || '')); if (!r.ok) return [400, { error: r.error }]; touch(); return [200, { ok: true, coin: Coins.view(me, Date.now()) }]; }
   if (p.startsWith('/api/cosm')) {                          // chợ cosmetic 3D
-    const now = Date.now(), sp = url.searchParams, fail = (r) => [r.error === 'forbidden' ? 403 : r.error === 'cm_gone' ? 404 : r.error === 'cm_poor' || r.error === 'cm_nofee' || r.error === 'cm_owned' || r.error === 'cm_limit' || r.error === 'cm_pending' || r.error === 'cm_fast' || r.error === 'cm_dupname' ? 409 : 400, { error: r.error }];
+    const now = Date.now(), sp = url.searchParams, fail = (r) => [r.error === 'forbidden' || /^cm_rank_/.test(r.error) ? 403 : r.error === 'cm_gone' ? 404 : r.error === 'cm_poor' || r.error === 'cm_nofee' || r.error === 'cm_owned' || r.error === 'cm_limit' || r.error === 'cm_pending' || r.error === 'cm_fast' || r.error === 'cm_dupname' ? 409 : 400, { error: r.error }];
     if (p === '/api/cosm' && m === 'GET') return [200, { ...Cosm.list(db, me, { slot: sp.get('slot'), q: sp.get('q'), sort: sp.get('sort'), kind: sp.get('kind'), offset: sp.get('offset'), saved: sp.get('saved'), by: sp.get('by') }), min: Cosm.MIN_PRICE, max: Cosm.MAX_PRICE, cut: Cosm.CUT, fee: Cosm.FEE }];
     if (p === '/api/cosm/mine' && m === 'GET') return [200, Cosm.mine(db, me)];
     if (p === '/api/cosm/item' && m === 'GET') { const it = Cosm.item(db, me, String(sp.get('id') || ''), lvlOf(me) >= 1); return it ? [200, it] : [404, { error: 'cm_gone' }]; }
     if (p === '/api/cosm/pv' && m === 'GET') { const r = Cosm.preview(db, me, String(sp.get('id') || ''), lvlOf(me) >= 1); return r ? [200, r] : [404, { error: 'cm_gone' }]; }
     if (m !== 'POST') return [404, { error: 'not_found' }];
     const recent = (actTimes.get(me.id) || []).filter((x) => now - x < 10_000); if (recent.length >= 20) return [429, { error: 'slow_down' }]; recent.push(now); actTimes.set(me.id, recent);
-    if (p === '/api/cosm/upload') { const r = Cosm.upload(db, me, body, now); if (r.error) return fail(r); touch(); return [201, { ...r, shard: Shards.view(me) }]; }
+    if (p === '/api/cosm/upload') { const rkk = rankNow(me), r = Cosm.upload(db, me, body, now, { free: lvlOf(me) > 0, lv: rkk.lv, publish: !!rkk.cap.publish, caps: Ranks.fpCaps(rkk) }); if (r.error) return fail(r); touch(); return [201, { ...r, shard: Shards.view(me) }]; }
     if (p === '/api/cosm/react') { const r = Cosm.react(db, me, String(body.id || ''), String(body.kind || ''), body.on !== false); if (r.error) return fail(r); touch(); return [200, r]; }
     if (p === '/api/cosm/buy') { const r = Cosm.buy(db, me, String(body.id || ''), now); if (r.error) return fail(r); touch(); return [200, { ok: true, shard: Shards.view(me), mine: Cosm.mine(db, me) }]; }
     if (p === '/api/cosm/equip') { const r = Cosm.equip(db, me, String(body.slot || ''), String(body.id || '')); if (r.error) return fail(r); touch(); return [200, { ok: true, equip: Cosm.mine(db, me).equip }]; }
@@ -732,6 +737,7 @@ function route(req, body, ip) {
     if (!t || t.id === me.id) return [404, { error: 'not_found' }];
     const a = rel(me.id), b = rel(t.id);
     if (a.friends.includes(t.id)) return [200, snapshot(me)];
+    { const fc = rankNow(me).cap.friends || 0; if (!fc) return [403, { error: 'rank_need', need: 'copper' }]; if (a.friends.length >= fc) return [403, { error: 'friends_full', max: fc }]; }
     if (a.in.includes(t.id)) { drop(a.in, t.id); drop(b.out, me.id); a.friends.push(t.id); b.friends.push(me.id); }
     else if (!a.out.includes(t.id)) { a.out.push(t.id); b.in.push(me.id); }
     touch(); return [200, snapshot(me)];
@@ -739,7 +745,7 @@ function route(req, body, ip) {
   if (['/api/friends/accept', '/api/friends/decline', '/api/friends/remove'].includes(p) && m === 'POST') {
     const t = db.users[body.id]; if (!t) return [404, { error: 'not_found' }];
     const a = rel(me.id), b = rel(t.id);
-    if (p.endsWith('accept')) { if (a.in.includes(t.id)) { drop(a.in, t.id); drop(b.out, me.id); a.friends.push(t.id); b.friends.push(me.id); } }
+    if (p.endsWith('accept')) { const fc = rankNow(me).cap.friends || 0; if (!fc) return [403, { error: 'rank_need', need: 'copper' }]; if (a.friends.length >= fc) return [403, { error: 'friends_full', max: fc }]; if (a.in.includes(t.id)) { drop(a.in, t.id); drop(b.out, me.id); a.friends.push(t.id); b.friends.push(me.id); } }
     else { for (const k of ['in', 'out', 'friends']) { drop(a[k], t.id); drop(b[k], me.id); } if (p.endsWith('remove')) { if (me.chat) delete me.chat[t.id]; if (t.chat) delete t.chat[me.id]; } } // decline = từ chối / hủy lời mời; remove = hủy kết bạn
     touch(); return [200, snapshot(me)];
   }

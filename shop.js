@@ -3,17 +3,15 @@
 'use strict';
 const crypto = require('crypto');
 const Shards = require('./shards.js');
+const Ranks = require('./ranks.js');
 const DAY = 86_400_000;
 
 // Tỷ giá: 1 Glory Shard = 0,01 USD (100 Shard = 1 USD). Giá Premium khớp bảng giá trên Discord của Glory.
 const RATE = 0.01;
 const CATALOG = [
   // 1 Glory Shard = 0,01 USD, nên giá Premium bằng đúng bảng giá USD trên Discord. days: 0 = vĩnh viễn.
-  { id: 'prem7', kind: 'premium', days: 7, shard: 70 },
-  { id: 'prem30', kind: 'premium', days: 30, shard: 299, hot: true },
-  { id: 'prem90', kind: 'premium', days: 90, shard: 799 },
-  { id: 'prem365', kind: 'premium', days: 365, shard: 3199 },
-  { id: 'premlife', kind: 'premium', days: 0, shard: 5999 },
+  // Rank (Coal → Netherite): giá / thời hạn lấy từ ranks.js
+  ...Ranks.RANKS.flatMap((r) => [...Ranks.periodsOf(r).map((p) => ({ id: 'rank_' + r.id + '_' + p.d, kind: 'premium', rank: r.id, days: p.d, shard: p.shard })), { id: 'rank_' + r.id + '_life', kind: 'premium', rank: r.id, days: 0, life: true, shard: Ranks.lifeOf(r).shard }]),
   { id: 'title7', kind: 'title', days: 7, shard: 60 },
   { id: 'title30', kind: 'title', days: 30, shard: 200, hot: true },
   { id: 'boost7', kind: 'boost', days: 7, shard: 50 },
@@ -39,15 +37,16 @@ const titleOf = (u, now) => (u.ctitle && active(u.ctitle.until, now) && u.ctitle
 const boostOn = (u, now) => active(u.boost, now);
 
 function view(db, me, now) {
-  const keys = (me.pkeys || []).map((k) => ({ code: k.code, days: k.days, at: k.at, used: !!(db.keys[sha(k.code)] && db.keys[sha(k.code)].used) }));
-  return { rate: RATE, items: CATALOG, packs: PACKS, colors: COLORS, boost: boostOn(me, now) ? me.boost : null, title: me.ctitle && active(me.ctitle.until, now) ? { until: me.ctitle.until, text: me.ctitle.text || '', color: me.ctitle.color || '', fx: me.ctitle.fx || null, img: me.ctitle.img || '' } : null, icons: ICONS, keys };
+  const keys = (me.pkeys || []).map((k) => ({ code: k.code, days: k.days, rank: (db.keys[sha(k.code)] && db.keys[sha(k.code)].rank) || '', at: k.at, used: !!(db.keys[sha(k.code)] && db.keys[sha(k.code)].used) }));
+  return { rate: RATE, ranks: Ranks.view().ranks, items: CATALOG, packs: PACKS, colors: COLORS, boost: boostOn(me, now) ? me.boost : null, title: me.ctitle && active(me.ctitle.until, now) ? { until: me.ctitle.until, text: me.ctitle.text || '', color: me.ctitle.color || '', fx: me.ctitle.fx || null, img: me.ctitle.img || '' } : null, icons: ICONS, keys };
 }
 function buy(db, me, id, now, mkKey) {
   const it = BY_ID.get(id); if (!it) return { ok: false, error: 'no_item' };
+  if (it.rank) { const c = Ranks.check(me, it.rank, it.days, !!it.life, now); if (!c.ok) return c; }
   const led = Shards.ledger(me); if (led.bal < it.shard) return { ok: false, error: 'shop_nofunds', need: it.shard - led.bal };
   let out = {};
   if (it.kind === 'premium') {
-    const code = mkKey(it.days, 'shop · ' + me.name); (me.pkeys ||= []).unshift({ code, days: it.days, at: now }); me.pkeys = me.pkeys.slice(0, 20); out = { key: code };
+    const code = mkKey(it.days, 'shop · ' + me.name, it.rank, !!it.life); (me.pkeys ||= []).unshift({ code, days: it.days, at: now }); me.pkeys = me.pkeys.slice(0, 20); out = { key: code };
   } else if (it.kind === 'title') {
     const c = (me.ctitle ||= {}); c.until = Math.max(active(c.until, now) ? c.until : now, now) + it.days * DAY; out = { until: c.until };
   } else if (it.kind === 'boost') {

@@ -74,7 +74,7 @@ function cleanShot(s, W, H, maxChars) {
   if (d.w !== W || d.h !== H) return { error: 'cm_pv_dim' };
   return { img: s };
 }
-function cleanFp(x) {
+function cleanFp(x, caps) {
   x = x && typeof x === 'object' ? x : {};
   const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v * 100) / 100)) : d; };
   const pick = (v, list, d) => (list.includes(v) ? v : d);
@@ -84,6 +84,7 @@ function cleanFp(x) {
   // Lớp VFX xếp chồng (tối đa 5): mỗi lớp là một ảnh PNG nhỏ + thông số chuyển động; server chỉ nhận số trong giới hạn và PNG hợp lệ ≤ 32x32.
   if (Array.isArray(x.layers) && x.layers.length) {
     if (x.layers.length > LAYER_MAX) return { error: 'cm_fp_layers' };
+    if (caps && x.layers.length > caps.layers) return { error: 'cm_rank_layers' };   // vượt số lớp của rank
     out.layers = []; let imgTotal = 0, emTotal = 0, faceTotal = 0;
     for (const l of x.layers) {
       if (!l || typeof l !== 'object') return { error: 'cm_fp_layers' };
@@ -99,6 +100,14 @@ function cleanFp(x) {
         mirror: l.mirror !== false, pulse: num(l.pulse, 0, 0.5, 0), flick: num(l.flick, 0, 1, 0), delay: num(l.delay, 0, 3, 0),
         bx: num(l.bx, -3, 3, 0), by: num(l.by, -1, 4, 0), bz: num(l.bz, -3, 3, 0), rotY: num(l.rotY, -180, 180, 0), bsc: num(l.bsc, 0.2, 3, 1),
         px: l.px === true, cm: pick(l.cm, ['up', 'spin', 'rand'], 'rand'), cube: type === 'emit' ? pick(l.cube, ['solid', 'glow', 'slime'], '') : '', gl: num(l.gl, 0, 1, l.blend === 'add' ? 0.55 : 0), gs: num(l.gs, 1, 4, 1.7), gn: Math.round(num(l.gn, 1, 8, 4)) };
+      if (caps) {   // quyền theo rank: server tự cắt, không tin client
+        if (type === 'model' && !caps.d3) return { error: 'cm_rank_feature' };
+        if (fr > 1 && !caps.anim) return { error: 'cm_rank_feature' };
+        if (!caps.rot) { ly.rotY = 0; ly.by = 0; ly.rot = 0; ly.spin = 0; ly.h0 = 0; ly.h1 = 0; }
+        if (!caps.fade) ly.tint2 = '';
+        if (!caps.glow) ly.gl = 0;
+        if (!caps.cube) ly.cube = '';
+      }
       if (type === 'emit') {
         ly.em = l.em && l.em.v === 2 ? cleanEm2(l.em) : cleanEm(l.em, hex);
         if (ly.em.v === 2 && (emTotal += ly.em.max) > EM_TOTAL_MAX) return { error: 'cm_fp_many' };
@@ -150,7 +159,7 @@ const priceOf = (c) => (c.cur === 'shard' ? Math.max(0, c.price | 0) : 0);
 const meta = (c, me, th, db) => ({ ...social(db, c, me), ...(th && c.th ? { th: c.th } : {}), hasPv: !!c.pv, id: c.id, name: c.name, desc: c.desc || '', slot: c.slot, price: priceOf(c), free: priceOf(c) === 0, by: c.byName, byId: c.by, at: c.at, sales: c.sales || 0, status: c.status, why: c.why || '',
   owned: !!me && (owns(me, c.id) || c.by === me.id), mine: !!me && c.by === me.id, els: c.model.els.length, fp: fpLite(c.fp) });
 
-function upload(db, me, body, now) {
+function upload(db, me, body, now, rk) {   // rk = { caps, lv, publish } của người đăng
   const mine = Object.values(db.cosm).filter((c) => c.by === me.id && c.status !== 'removed');
   if (mine.length >= MAX_UPLOADS) return { error: 'cm_limit' };
   if (mine.filter((c) => c.status === 'pending').length >= MAX_PENDING) return { error: 'cm_pending' };
@@ -159,10 +168,14 @@ function upload(db, me, body, now) {
   const desc = String(body.desc || '').trim().replace(/\s+/g, ' ').slice(0, CM.LIM.desc);
   const slot = String(body.slot || ''); if (!ALL.includes(slot)) return { error: 'cm_slot' };
   const paid = body.paid === true;
+  if (rk && !rk.free) {   // quyền theo rank: footprint cần ≥ Coal; món 3D khác và bán thu phí cần quyền Publish (Gold)
+    if (slot === FOOT ? rk.lv < 1 : !rk.publish) return { error: 'cm_rank_need' };
+    if (paid && !rk.publish) return { error: 'cm_rank_need' };
+  }
   let price = 0;
   if (paid) { price = Math.floor(+body.price); if (!(price >= MIN_PRICE)) return { error: 'cm_price_min' }; if (price > MAX_PRICE) return { error: 'cm_price_max' }; }
   let m, t, fp = null;
-  if (slot === FOOT) { t = CM.cleanTex(body.tex); if (t.error) return t; if (t.w > STAMP_MAX || t.h > STAMP_MAX) return { error: 'cm_fp_dim' }; fp = cleanFp(body.fp); if (fp.error) return fp; m = { model: { els: [] } }; }
+  if (slot === FOOT) { t = CM.cleanTex(body.tex); if (t.error) return t; if (t.w > STAMP_MAX || t.h > STAMP_MAX) return { error: 'cm_fp_dim' }; fp = cleanFp(body.fp, rk && !rk.free ? rk.caps : null); if (fp.error) return fp; m = { model: { els: [] } }; }
   else { m = CM.clean(body.model); if (m.error) return m; t = CM.cleanTex(body.tex); if (t.error) return t; }
   let pv = null, th = null;
   if (slot === FOOT && (body.hd === true || body.pv)) {
