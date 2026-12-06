@@ -15,13 +15,14 @@ const ONLINE_MS = 45_000;
 const PREMIUM_ONLY = /^(1|true|yes)$/i.test(process.env.PREMIUM_ONLY || '');
 const MC_PROFILE = process.env.MC_PROFILE_URL || 'https://api.minecraftservices.com/minecraft/profile';
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';          // đặt biến này để được phép phát hành key Premium
+const Partners = require('./partners.js');
 const Ranks = require('./ranks.js');
 const KEY_RE = /^(GLR_[A-Za-z0-9]{10}@\d{3}|GLR-(COAL|COPPER|IRON|SILVER|GOLD|DIAMOND|NETHERITE)-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$/;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 
 let db = { users: {}, rel: {}, keys: {} };
 try { db = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
-db.keys ||= {}; db.titles ||= []; db.news ||= null; db.audit ||= []; db.maint ||= { on: false }; db.capes ||= {}; db.cosm ||= {}; db.scode ||= {}; db.econ ||= { fees: 0, cut: 0, sales: 0, n: 0 };
+db.keys ||= {}; db.titles ||= []; db.news ||= null; db.audit ||= []; db.maint ||= { on: false }; db.capes ||= {}; db.cosm ||= {}; db.partners ||= {}; db.scode ||= {}; db.econ ||= { fees: 0, cut: 0, sales: 0, n: 0 };
 let dirty = false;
 const touch = () => { dirty = true; };
 
@@ -40,7 +41,7 @@ async function loadRemote() {
   const [meta, ids] = await upPipe([['GET', 'glory:meta'], ['SMEMBERS', 'glory:ids']]);
   const m = meta ? JSON.parse(meta) : {};
   db = { users: {}, rel: m.rel || {}, keys: m.keys || {}, titles: m.titles || [], news: m.news || null, audit: m.audit || [], maint: m.maint || { on: false }, scode: m.scode || {}, econ: m.econ || { fees: 0, cut: 0, sales: 0, n: 0 } }; savedRemote.set('glory:meta', meta || '');
-  db.capes = {}; db.cosm = {}; db.files = {};
+  db.capes = {}; db.cosm = {}; db.files = {}; db.partners = {};
   const kids = (await upPipe([['SMEMBERS', 'glory:kids']]))[0] || [];
   for (let i = 0; i < kids.length; i += 20) {
     const part = kids.slice(i, i + 20), vals = (await upPipe([['MGET', ...part.map((x) => 'glory:k:' + x)]]))[0];
@@ -51,11 +52,16 @@ async function loadRemote() {
     const part = cids.slice(i, i + 100), vals = (await upPipe([['MGET', ...part.map((x) => 'glory:c:' + x)]]))[0];
     part.forEach((id, k) => { if (vals[k]) { try { (db.capes ||= {})[id] = JSON.parse(vals[k]); savedRemote.set('glory:c:' + id, vals[k]); } catch {} } });
   }
+  const pids = (await upPipe([['SMEMBERS', 'glory:pids']]))[0] || [];
+  for (let i = 0; i < pids.length; i += 10) {
+    const part = pids.slice(i, i + 10), vals = (await upPipe([['MGET', ...part.map((x) => 'glory:p:' + x)]]))[0];
+    part.forEach((id, k) => { if (vals[k]) { try { db.partners[id] = JSON.parse(vals[k]); savedRemote.set('glory:p:' + id, vals[k]); } catch {} } });
+  }
   for (let i = 0; i < (ids || []).length; i += 100) {
     const part = ids.slice(i, i + 100), vals = (await upPipe([['MGET', ...part.map((x) => 'glory:u:' + x)]]))[0];
     part.forEach((id, k) => { if (vals[k]) { try { db.users[id] = JSON.parse(vals[k]); savedRemote.set('glory:u:' + id, vals[k]); } catch {} } });
   }
-  db.keys ||= {}; db.titles ||= []; db.news ||= null; db.audit ||= []; db.maint ||= { on: false }; db.capes ||= {}; db.cosm ||= {}; db.files ||= {}; db.scode ||= {}; db.econ ||= { fees: 0, cut: 0, sales: 0, n: 0 };
+  db.keys ||= {}; db.titles ||= []; db.news ||= null; db.audit ||= []; db.maint ||= { on: false }; db.capes ||= {}; db.cosm ||= {}; db.files ||= {}; db.partners ||= {}; db.scode ||= {}; db.econ ||= { fees: 0, cut: 0, sales: 0, n: 0 };
 }
 async function flushRemote() {
   const batches = [[]]; let cur = 0;
@@ -76,6 +82,11 @@ async function flushRemote() {
     const k = 'glory:k:' + id, v = JSON.stringify(c); live.add(k);
     if (savedRemote.get(k) !== v) { add(['SET', k, v]); add(['SADD', 'glory:kids', id]); sets.set(k, v); }
   }
+  for (const [id, c] of Object.entries(db.partners || {})) {
+    const k = 'glory:p:' + id, v = JSON.stringify(c); live.add(k);
+    if (savedRemote.get(k) !== v) { add(['SET', k, v]); add(['SADD', 'glory:pids', id]); sets.set(k, v); }
+  }
+  for (const k of savedRemote.keys()) if (k.startsWith('glory:p:') && !live.has(k)) { add(['DEL', k]); add(['SREM', 'glory:pids', k.slice(8)]); dels.push(k); }
   for (const k of savedRemote.keys()) if (k.startsWith('glory:k:') && !live.has(k)) { add(['DEL', k]); add(['SREM', 'glory:kids', k.slice(8)]); dels.push(k); }
   for (const k of savedRemote.keys()) if (k.startsWith('glory:c:') && !live.has(k)) { add(['DEL', k]); add(['SREM', 'glory:cids', k.slice(8)]); dels.push(k); }
   for (const k of savedRemote.keys()) if (k.startsWith('glory:u:') && !live.has(k)) { add(['DEL', k]); add(['SREM', 'glory:ids', k.slice(8)]); dels.push(k); }
@@ -613,6 +624,17 @@ function route(req, body, ip) {
     return [200, { ...snapshot(me), plan: me.plan }];
   }
   if (p === '/api/coin/daily' && m === 'POST') { const r = Coins.claimDaily(me, Date.now()); if (!r.ok) return [409, { error: r.error }]; touch(); return [200, { ...r, coin: Coins.view(me, Date.now()) }]; }
+  if (p === '/api/partners' && m === 'GET') return [200, { servers: Partners.list(db), canEdit: lvlOf(me) >= 2, types: Partners.TYPES }];
+  if (p === '/api/partners/save' && m === 'POST') {
+    if (lvlOf(me) < 2) return [403, { error: 'need_admin' }];
+    const r = Partners.save(db, me, body, Date.now()); if (r.error) return [400, { error: r.error }];
+    audit(me, 'partner.save', (body && body.name) || r.id); touch(); return [200, { ok: true, id: r.id, servers: Partners.list(db) }];
+  }
+  if (p === '/api/partners/del' && m === 'POST') {
+    if (lvlOf(me) < 2) return [403, { error: 'need_admin' }];
+    const r = Partners.remove(db, body && body.id); if (r.error) return [404, { error: r.error }];
+    audit(me, 'partner.del', body.id); touch(); return [200, { ok: true, servers: Partners.list(db) }];
+  }
   if (p === '/api/gshop' && m === 'GET') return [200, Shop.view(db, me, Date.now())];
   if (p === '/api/gshop/buy' && m === 'POST') {
     if (/^rank_/.test(String(body.id || '')) && !me.mcUuid) return [403, { error: 'need_microsoft' }];
